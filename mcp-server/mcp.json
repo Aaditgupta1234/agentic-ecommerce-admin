@@ -5,7 +5,8 @@
       "args": ["mcp-server/server.py"],
       "env": {
         "BACKEND_URL": "http://localhost:8000",
-        "AGENT_API_KEY": "your-agent-api-key-here"
+        "AGENT_API_KEY": "your-agent-api-key-here",
+        "MCP_TRANSPORT": "stdio"
       }
     }
   }

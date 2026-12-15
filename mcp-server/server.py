@@ -1,34 +1,138 @@
-"""FastMCP server exposing RBAC-authenticated inventory and analytics tools."""
+"""FastMCP server exposing RBAC-authenticated inventory and sales tools via Backend API."""
 
 import os
+from pathlib import Path
+from typing import Any, Dict, Optional
+
 import httpx
 from fastmcp import FastMCP
 
+
+def _load_env_file() -> None:
+    """Load repo-root .env variables when running the MCP server locally."""
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_env_file()
+
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
-AGENT_API_KEY = os.getenv("AGENT_API_KEY", "")
+AGENT_API_KEY = os.getenv("AGENT_API_KEY", "").strip()
+MCP_TRANSPORT = os.getenv("MCP_TRANSPORT", "stdio").strip().lower()
 
 mcp = FastMCP("agentic-ecommerce-admin")
 
 
-def _agent_headers(actor_role: str = "agent") -> dict[str, str]:
-    """Build headers for unified RBAC verification on the FastAPI backend."""
-    headers = {"X-Actor-Role": actor_role}
-    if AGENT_API_KEY:
-        headers["X-Agent-API-Key"] = AGENT_API_KEY
-    return headers
+def _agent_headers() -> Dict[str, str]:
+    """Build X-Agent-API-Key headers for unified backend RBAC enforcement."""
+    if not AGENT_API_KEY:
+        raise RuntimeError(
+            "AGENT_API_KEY is not set. Configure AGENT_API_KEY in environment or .env."
+        )
+    return {"X-Agent-API-Key": AGENT_API_KEY}
 
 
 @mcp.tool()
-async def backend_health_check() -> dict:
-    """Verify connectivity to the Admin & Inventory FastAPI backend."""
-    async with httpx.AsyncClient(timeout=10.0) as client:
+async def list_products(
+    category: Optional[str] = None,
+    low_stock_only: bool = False,
+    search: Optional[str] = None,
+) -> Dict[str, Any]:
+    """List products and current inventory stock from the backend API."""
+    params: Dict[str, Any] = {}
+    if category:
+        params["category"] = category
+    if low_stock_only:
+        params["low_stock"] = "true"
+    if search:
+        params["search"] = search
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
         response = await client.get(
-            f"{BACKEND_URL}/health",
+            f"{BACKEND_URL}/api/products",
             headers=_agent_headers(),
+            params=params,
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+@mcp.tool()
+async def update_inventory_stock(
+    sku: str,
+    quantity_on_hand: Optional[int] = None,
+    delta: Optional[int] = None,
+    warehouse_location: Optional[str] = None,
+    reorder_threshold: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Update inventory stock level (absolute or delta) for a SKU via the backend API."""
+    payload: Dict[str, Any] = {}
+    if quantity_on_hand is not None:
+        payload["quantity_on_hand"] = quantity_on_hand
+    if delta is not None:
+        payload["delta"] = delta
+    if warehouse_location is not None:
+        payload["warehouse_location"] = warehouse_location
+    if reorder_threshold is not None:
+        payload["reorder_threshold"] = reorder_threshold
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        response = await client.patch(
+            f"{BACKEND_URL}/api/inventory/{sku.strip().upper()}",
+            headers=_agent_headers(),
+            json=payload,
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+@mcp.tool()
+async def get_sales_summary(
+    channel: Optional[str] = None,
+    days: Optional[int] = None,
+    limit: int = 25,
+) -> Dict[str, Any]:
+    """Fetch aggregated sales metrics and recent orders across D2C channels."""
+    params: Dict[str, Any] = {"limit": limit}
+    if channel:
+        params["channel"] = channel
+    if days is not None:
+        params["days"] = days
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        response = await client.get(
+            f"{BACKEND_URL}/api/agent/sales",
+            headers=_agent_headers(),
+            params=params,
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+@mcp.tool()
+async def get_agent_inventory_feed(low_stock_only: bool = False) -> Dict[str, Any]:
+    """Fetch the agent-ready inventory feed including low-stock reorder recommendations."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        response = await client.get(
+            f"{BACKEND_URL}/api/agent/inventory",
+            headers=_agent_headers(),
+            params={"low_stock_only": str(low_stock_only).lower()},
         )
         response.raise_for_status()
         return response.json()
 
 
 if __name__ == "__main__":
-    mcp.run()
+    if MCP_TRANSPORT == "streamable-http":
+        host = os.getenv("MCP_HOST", "0.0.0.0")
+        port = int(os.getenv("MCP_PORT", "8001"))
+        mcp.run(transport="streamable-http", host=host, port=port)
+    else:
+        mcp.run(transport="stdio")
