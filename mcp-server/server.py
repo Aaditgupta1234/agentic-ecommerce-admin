@@ -150,6 +150,6 @@ if __name__ == "__main__":
     if MCP_TRANSPORT in ("http", "streamable-http"):
         host = os.getenv("MCP_HOST", "0.0.0.0")
         port = int(os.getenv("PORT", os.getenv("MCP_PORT", "8001")))
-        mcp.run(transport=MCP_TRANSPORT, host=host, port=port)
+        mcp.run(transport=MCP_TRANSPORT, show_banner=False, host=host, port=port)
     else:
-        mcp.run(transport="stdio")
+        mcp.run(transport="stdio", show_banner=False)

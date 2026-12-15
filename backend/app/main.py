@@ -58,13 +58,38 @@ app = FastAPI(
     version="1.0.0",
 )
 
+def _build_cors_config() -> Dict[str, Any]:
+    """Build CORS origins/regex supporting local dev, FRONTEND_URL, CORS_ORIGINS, and Vercel previews."""
+    raw_cors = os.getenv("CORS_ORIGINS", "").strip()
+    if raw_cors == "*":
+        return {"allow_origins": ["*"], "allow_origin_regex": None, "allow_credentials": False}
+
+    origins = {
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    }
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if frontend_url:
+        origins.add(frontend_url)
+    if raw_cors:
+        for item in raw_cors.split(","):
+            cleaned = item.strip().rstrip("/")
+            if cleaned:
+                origins.add(cleaned)
+
+    return {
+        "allow_origins": sorted(origins),
+        "allow_origin_regex": r"https://.*\.vercel\.app",
+        "allow_credentials": True,
+    }
+
+
+_cors_cfg = _build_cors_config()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        os.getenv("FRONTEND_URL", "http://localhost:3000"),
-        "http://127.0.0.1:3000",
-    ],
-    allow_credentials=True,
+    allow_origins=_cors_cfg["allow_origins"],
+    allow_origin_regex=_cors_cfg["allow_origin_regex"],
+    allow_credentials=_cors_cfg["allow_credentials"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
