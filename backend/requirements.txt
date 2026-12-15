@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg2-binary
+pandas
+openpyxl
+passlib[bcrypt]
+pyjwt
+python-multipart
+google-genai
+httpx
