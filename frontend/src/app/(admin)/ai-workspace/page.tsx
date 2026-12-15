@@ -47,10 +47,11 @@ import { Modal } from "@/components/ui/modal";
 
 const EXAMPLE_PROMPTS = [
   "Show all low stock Running shoes",
-  "Update stock of NK-RUN-001 to 85",
+  "Update stock of NKE-PEG41-BLK-10 to 95",
   "Create a bar chart of stock quantity by category",
   "Show a pie chart of sales revenue by channel",
   "Export current inventory as Excel",
+  "Delete product NKE-HRG-CAP-BLK",
 ];
 
 const CHART_COLORS = [

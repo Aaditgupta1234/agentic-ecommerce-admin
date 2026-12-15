@@ -114,7 +114,7 @@ export default function AdminLayout({
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-4 text-xs text-slate-400">
+        <div className="border-t border-slate-800 p-4 pb-12 text-xs text-slate-400">
           <p className="font-medium text-slate-200">Internal Admin Portal</p>
           <p className="mt-0.5">Unified JWT + Agent RBAC</p>
         </div>

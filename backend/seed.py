@@ -1,12 +1,14 @@
 """SQLAlchemy models and deterministic database seed script."""
 
+import argparse
 import hashlib
 import os
 import random
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
+import httpx
 import pandas as pd
 from passlib.context import CryptContext
 from sqlalchemy import (
@@ -46,8 +48,10 @@ load_env_file()
 
 
 def resolve_database_url() -> str:
-    """Resolve DATABASE_URL, anchoring relative SQLite paths to the repo root."""
-    raw_url = os.getenv("DATABASE_URL", "sqlite:///./ecommerce_admin.db")
+    """Resolve DATABASE_URL for SQLite (repo-root anchored) or PostgreSQL."""
+    raw_url = os.getenv("DATABASE_URL", "sqlite:///./ecommerce_admin.db").strip()
+    if raw_url.startswith("postgres://"):
+        return "postgresql://" + raw_url[len("postgres://") :]
     if raw_url.startswith("sqlite:///./"):
         rel_path = raw_url[len("sqlite:///./") :]
         abs_path = (REPO_ROOT / rel_path).resolve()
@@ -483,10 +487,118 @@ NIKE_PRODUCTS: List[Dict[str, object]] = [
 CHANNELS: List[str] = ["D2C Web", "Mobile App", "Marketplace"]
 
 
-def seed_database(reset_sales: bool = False) -> None:
+def fetch_shopify_products(
+    brand_url: str, limit: int = 25
+) -> Optional[List[Dict[str, object]]]:
+    """Pull up to `limit` products from a Shopify store's public /products.json endpoint."""
+    cleaned = brand_url.strip().rstrip("/")
+    if not cleaned:
+        return None
+    if cleaned.endswith("/products.json"):
+        endpoint = f"{cleaned}?limit={limit}"
+    elif "/products.json?" in cleaned:
+        endpoint = cleaned
+    else:
+        endpoint = f"{cleaned}/products.json?limit={limit}"
+
+    try:
+        response = httpx.get(
+            endpoint,
+            timeout=15.0,
+            follow_redirects=True,
+            headers={"User-Agent": "agentic-ecommerce-admin/1.0"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as exc:
+        print(
+            f"Warning: Unable to fetch live Shopify catalog from '{endpoint}' ({exc}). "
+            "Falling back to built-in 25-item Nike D2C catalog."
+        )
+        return None
+
+    raw_products = payload.get("products") if isinstance(payload, dict) else None
+    if not isinstance(raw_products, list) or not raw_products:
+        print(
+            f"Warning: Empty or unexpected Shopify catalog payload from '{endpoint}'. "
+            "Falling back to built-in 25-item Nike D2C catalog."
+        )
+        return None
+
+    rng = random.Random(2026)
+    warehouses = ["WH-PDX-A1", "WH-PDX-A2", "WH-MEM-B1", "WH-MEM-B2", "WH-MEM-C1"]
+    seen_skus = set()
+    mapped: List[Dict[str, object]] = []
+
+    for idx, prod in enumerate(raw_products[:limit], start=1):
+        title = str(prod.get("title") or f"Brand Product {idx}").strip()
+        category = str(prod.get("product_type") or "").strip()
+        if not category:
+            tags = prod.get("tags")
+            if isinstance(tags, list) and tags:
+                category = str(tags[0]).strip()
+            else:
+                category = "D2C Catalog"
+
+        variants = prod.get("variants") or []
+        primary_variant = variants[0] if isinstance(variants, list) and variants else {}
+
+        raw_sku = str(primary_variant.get("sku") or "").strip().upper()
+        if not raw_sku:
+            handle = str(prod.get("handle") or f"ITEM-{idx}").upper().replace("_", "-")
+            raw_sku = f"SHP-{handle[:20]}-{idx:02d}"
+        if raw_sku in seen_skus:
+            raw_sku = f"{raw_sku[:54]}-{idx:02d}"
+        seen_skus.add(raw_sku)
+
+        try:
+            unit_price = float(primary_variant.get("price") or 0)
+        except (TypeError, ValueError):
+            unit_price = 0.0
+        if unit_price <= 0:
+            unit_price = 65.0
+
+        cost_price = round(unit_price * 0.45, 2)
+        reorder_threshold = rng.choice([15, 20, 25, 30])
+        # Ensure a realistic mix of low-stock and healthy-stock SKUs
+        quantity_on_hand = (
+            rng.randint(3, reorder_threshold - 2)
+            if idx % 4 == 0
+            else rng.randint(reorder_threshold + 5, 140)
+        )
+        reserved_quantity = min(rng.randint(0, 6), max(quantity_on_hand - 1, 0))
+
+        mapped.append(
+            {
+                "sku": raw_sku,
+                "name": title[:255],
+                "category": category[:128],
+                "unit_price": round(unit_price, 2),
+                "cost_price": cost_price,
+                "reorder_threshold": reorder_threshold,
+                "quantity_on_hand": quantity_on_hand,
+                "reserved_quantity": reserved_quantity,
+                "warehouse_location": warehouses[(idx - 1) % len(warehouses)],
+            }
+        )
+
+    print(f"Fetched {len(mapped)} live products from {endpoint}")
+    return mapped
+
+
+def seed_database(
+    reset_sales: bool = False,
+    brand_url: Optional[str] = None,
+    limit: int = 25,
+) -> None:
     """Create tables, seed users/agents/products/inventory/sales, and export sample-data."""
     Base.metadata.create_all(bind=engine)
     SAMPLE_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    target_brand = (brand_url or os.getenv("BRAND_URL", "")).strip() or None
+    catalog_items = (
+        fetch_shopify_products(target_brand, limit=limit) if target_brand else None
+    ) or NIKE_PRODUCTS
 
     session = SessionLocal()
     try:
@@ -533,7 +645,7 @@ def seed_database(reset_sales: bool = False) -> None:
 
         products_by_sku: Dict[str, Product] = {}
         now = datetime.utcnow()
-        for item in NIKE_PRODUCTS:
+        for item in catalog_items:
             sku = str(item["sku"])
             product = session.query(Product).filter(Product.sku == sku).first()
             if product is None:
@@ -620,7 +732,7 @@ def seed_database(reset_sales: bool = False) -> None:
         export_seed_files(session)
         print(
             f"Seeded {len(DEMO_USERS)} users, {len(DEMO_AGENTS)} agents, "
-            f"{len(NIKE_PRODUCTS)} products, and {session.query(Sale).count()} sales rows."
+            f"{len(catalog_items)} products, and {session.query(Sale).count()} sales rows."
         )
         print(f"Exported: {INVENTORY_SEED_FILE}")
         print(f"Exported: {SALES_SEED_FILE}")
@@ -673,4 +785,29 @@ def export_seed_files(session) -> None:
 
 
 if __name__ == "__main__":
-    seed_database(reset_sales=False)
+    parser = argparse.ArgumentParser(
+        description="Seed users, agents, products, inventory, and sales data."
+    )
+    parser.add_argument(
+        "--brand-url",
+        type=str,
+        default=None,
+        help="Optional Shopify store URL to pull /products.json?limit=25 from.",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=25,
+        help="Maximum number of products to pull from Shopify /products.json.",
+    )
+    parser.add_argument(
+        "--reset-sales",
+        action="store_true",
+        help="Clear and regenerate historical sales records.",
+    )
+    args = parser.parse_args()
+    seed_database(
+        reset_sales=args.reset_sales,
+        brand_url=args.brand_url,
+        limit=args.limit,
+    )

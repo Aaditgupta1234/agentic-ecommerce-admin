@@ -130,9 +130,9 @@ async def get_agent_inventory_feed(low_stock_only: bool = False) -> Dict[str, An
 
 
 if __name__ == "__main__":
-    if MCP_TRANSPORT == "streamable-http":
+    if MCP_TRANSPORT in ("http", "streamable-http"):
         host = os.getenv("MCP_HOST", "0.0.0.0")
-        port = int(os.getenv("MCP_PORT", "8001"))
-        mcp.run(transport="streamable-http", host=host, port=port)
+        port = int(os.getenv("PORT", os.getenv("MCP_PORT", "8001")))
+        mcp.run(transport=MCP_TRANSPORT, host=host, port=port)
     else:
         mcp.run(transport="stdio")

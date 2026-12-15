@@ -463,14 +463,13 @@ def create_product(
     }
 
 
-@app.patch("/api/inventory/{sku}", tags=["inventory"])
-def update_inventory(
+def _apply_inventory_patch(
     sku: str,
     payload: InventoryPatchRequest,
-    actor: Actor = Depends(require_roles(*WRITE_ROLES)),
-    db: Session = Depends(get_db),
+    actor: Actor,
+    db: Session,
 ) -> Dict[str, Any]:
-    """Update inventory stock levels or threshold for a given SKU."""
+    """Shared RBAC-protected inventory stock and threshold update handler."""
     normalized_sku = sku.strip().upper()
     product = db.query(Product).filter(Product.sku == normalized_sku).first()
     if not product:
@@ -520,6 +519,17 @@ def update_inventory(
         "actor": actor.model_dump(),
         "item": _serialize_product(product, inv),
     }
+
+
+@app.patch("/api/inventory/{sku}", tags=["inventory"])
+def update_inventory(
+    sku: str,
+    payload: InventoryPatchRequest,
+    actor: Actor = Depends(require_roles(*WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Update inventory stock levels or threshold for a given SKU."""
+    return _apply_inventory_patch(sku=sku, payload=payload, actor=actor, db=db)
 
 
 @app.delete("/api/products/{sku}", tags=["inventory"])
@@ -1158,6 +1168,17 @@ def agent_inventory_feed(
         "low_stock_skus": low_count,
         "inventory": enriched,
     }
+
+
+@app.patch("/api/agent/inventory/{sku}", tags=["agent-feeds"])
+def agent_update_inventory(
+    sku: str,
+    payload: InventoryPatchRequest,
+    actor: Actor = Depends(require_roles(*WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Allow authorized agents (admin, inventory_manager) to mutate inventory stock."""
+    return _apply_inventory_patch(sku=sku, payload=payload, actor=actor, db=db)
 
 
 @app.get("/api/agent/sales", tags=["agent-feeds"])
