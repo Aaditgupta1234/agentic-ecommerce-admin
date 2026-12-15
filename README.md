@@ -13,6 +13,7 @@ An internal-only **Agentic E-Commerce Admin & Inventory Management System** comb
 | **Admin Dashboard** | Next.js on Vercel | https://frontend-zeta-five-69.vercel.app |
 | **Backend REST API** | FastAPI on Render | https://agentic-ecommerce-admin.onrender.com |
 | **Interactive API Docs** | Swagger UI (OpenAPI) | https://agentic-ecommerce-admin.onrender.com/docs |
+| **Health Endpoint** | FastAPI Liveness Check | https://agentic-ecommerce-admin.onrender.com/health |
 | **Remote MCP Server** | FastMCP (`http` transport) on Render | https://agentic-ecommerce-mcp.onrender.com/mcp |
 | **Database** | Neon Serverless PostgreSQL | SQLAlchemy (`psycopg2-binary`, `pool_pre_ping=True`) |
 | **AI Engine** | Google Gemini API | `google-genai` (`gemini-4-hydrogen`, JSON `response_schema`) |

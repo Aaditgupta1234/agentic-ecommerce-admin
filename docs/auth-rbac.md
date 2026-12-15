@@ -51,9 +51,9 @@ Agents authenticate in either of two ways:
 | **UI: Upload Excel/CSV Button** | Enabled | Enabled | Hidden / Disabled |
 | **UI: Download `.xlsx` / `.csv` Buttons** | Enabled | Enabled | Enabled |
 | **UI: Delete Product Button** | **Visible / Enabled** | Hidden | Hidden |
-| **REST: `GET /api/products`** | `200 OK` | `200 OK` | `200 OK` |
+| **REST: `GET /api/products`, `GET /api/products/{sku}`** | `200 OK` | `200 OK` | `200 OK` |
 | **REST: `POST /api/products`** | `201 Created` | `201 Created` | `403 Forbidden` |
-| **REST: `PATCH /api/inventory/{sku}`** | `200 OK` | `200 OK` | `403 Forbidden` |
+| **REST: `PATCH /api/inventory/{sku}` & `PATCH /api/agent/inventory/{sku}`** | `200 OK` | `200 OK` | `403 Forbidden` |
 | **REST: `DELETE /api/products/{sku}`** | **`200 OK`** | `403 Forbidden` | `403 Forbidden` |
 | **REST: `POST /api/excel/upload`** | `200 OK` | `200 OK` | `403 Forbidden` |
 | **REST: `GET /api/excel/download`** | `200 OK` | `200 OK` | `200 OK` |
@@ -63,6 +63,16 @@ Agents authenticate in either of two ways:
 | **Agent JSON Feeds: `GET /api/agent/catalog`, `/inventory`, `/sales`** | `200 OK` | `200 OK` | `200 OK` |
 | **MCP: `list_products`, `get_sales_summary`, `get_agent_inventory_feed`** | Allowed | Allowed | Allowed |
 | **MCP: `update_inventory_stock`** | Allowed | Allowed | `403 Forbidden` |
+
+---
+
+## Live Production Endpoints
+
+- **Admin Dashboard (Vercel):** https://frontend-zeta-five-69.vercel.app
+- **Backend API (Render):** https://agentic-ecommerce-admin.onrender.com
+- **Swagger API Docs:** https://agentic-ecommerce-admin.onrender.com/docs
+- **Health Endpoint:** https://agentic-ecommerce-admin.onrender.com/health
+- **Remote MCP Server (Render):** https://agentic-ecommerce-mcp.onrender.com/mcp
 
 ---
 

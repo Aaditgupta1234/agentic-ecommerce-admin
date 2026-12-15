@@ -4,6 +4,14 @@
 
 The **Agentic E-Commerce Admin & Inventory Management System** is a strictly internal operations platform—no public storefront, shopping cart, or unauthenticated catalog routes exist. All human operators, AI prompt workflows, and MCP agents pass through a single FastAPI backend enforcing unified Role-Based Access Control (RBAC).
 
+## Live Production Endpoints
+
+- **Admin Dashboard (Vercel):** https://frontend-zeta-five-69.vercel.app
+- **Backend API (Render):** https://agentic-ecommerce-admin.onrender.com
+- **Swagger API Docs:** https://agentic-ecommerce-admin.onrender.com/docs
+- **Health Endpoint:** https://agentic-ecommerce-admin.onrender.com/health
+- **Remote MCP Server (Render):** https://agentic-ecommerce-mcp.onrender.com/mcp
+
 ## System Architecture Diagram
 
 ```mermaid
