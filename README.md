@@ -1,190 +1,232 @@
 # Agentic E-Commerce Admin & Inventory Management System
 
-## Project Overview
+An internal-only **Agentic E-Commerce Admin & Inventory Management System** combining a Next.js App Router admin console, a FastAPI backend with unified RBAC for human and AI callers, Gemini-powered natural-language CRUD and Recharts dashboards, Excel/CSV bulk operations, `/api/agent/*` JSON feeds, and a FastMCP server backed by Neon Serverless PostgreSQL.
 
-An internal-only **Agentic E-Commerce Admin & Inventory Management System** built for a D2C Nike catalog (25 SKUs, warehouse inventory tracking, and 100 multi-channel historical sales records). It combines an authenticated Next.js admin portal, a FastAPI backend with unified RBAC across human and AI callers, Gemini-powered natural-language operations (`Prompt-to-CRUD`, Excel/CSV exports, and on-demand Recharts dashboards), structured `/api/agent/*` JSON feeds, and a FastMCP server.
-
-> **Security & Scope:** Strictly an internal admin & operations platform. There are **no** public storefront pages, customer shopping carts, or unauthenticated catalog endpoints.
-
-### Architecture & Documentation
-
-- [System Architecture & Data Flows](docs/architecture.md)
-- [Authentication & Unified RBAC Matrix](docs/auth-rbac.md)
-- [Phase 4 Automated Brand Setup Prompt](docs/setup-prompt.md)
-- [Brand Setup Skill](.agents/skills/brand-setup/SKILL.md)
+> **Internal Operations Only:** There are no public storefront pages, customer shopping carts, or unauthenticated catalog endpoints. Every UI route (except `/login`) and every API endpoint (except `GET /health`, `POST /api/auth/login`, and `POST /api/agent/login`) enforces authentication.
 
 ---
 
-## Tech Stack
+## Live Deployment
 
-- **Frontend (`frontend/`):** Next.js 15 (App Router), TypeScript, Tailwind CSS, TanStack Table (`@tanstack/react-table`), Recharts, `xlsx` (SheetJS), Lucide Icons
-- **Backend (`backend/`):** Python, FastAPI, Uvicorn, SQLAlchemy, SQLite / PostgreSQL (`psycopg2-binary`), Pandas, OpenPyXL, Passlib (`bcrypt`), PyJWT, Google GenAI SDK (`google-genai` using `gemini-4-hydrogen`), HTTPX
-- **MCP Server (`mcp-server/`):** FastMCP (`fastmcp`), HTTPX (`stdio` & `streamable-http` transports)
-
----
-
-## Live Deployed URLs
-
-*(Update these placeholders after deploying to Vercel / Render)*
-
-| Service | Platform | Live URL |
+| Component | Platform / Service | Live URL / Details |
 | :--- | :--- | :--- |
-| **Admin Web App** | Vercel | `https://your-admin-web-app.vercel.app` |
-| **Agentic JSON Base URL** | Render | `https://your-agentic-backend.onrender.com` |
-| **Remote MCP Server URL** | Render / Worker | `https://your-remote-mcp-server.onrender.com/mcp` |
+| **Admin Dashboard** | Next.js on Vercel | https://frontend-zeta-five-69.vercel.app |
+| **Backend REST API** | FastAPI on Render | https://agentic-ecommerce-admin.onrender.com |
+| **Interactive API Docs** | Swagger UI (OpenAPI) | https://agentic-ecommerce-admin.onrender.com/docs |
+| **Remote MCP Server** | FastMCP (`http` transport) on Render | https://agentic-ecommerce-mcp.onrender.com/mcp |
+| **Database** | Neon Serverless PostgreSQL | SQLAlchemy (`psycopg2-binary`, `pool_pre_ping=True`) |
+| **AI Engine** | Google Gemini API | `google-genai` (`gemini-4-hydrogen`, JSON `response_schema`) |
+
+> **Cold-Start Note:** Render Free-tier web services spin down after 15 minutes of inactivity and take **~50 seconds** to cold-start on the first request.
 
 ---
 
-## Step-by-Step Local Setup
+## Architecture & Repository Structure
+
+### System Architecture
+
+```text
++-----------------------------------+       +----------------------------------------+
+|  Next.js Admin UI (frontend/)     |       |  AI Agents / External MCP Clients      |
+|  - /login, /inventory             |       |  (Claude Desktop, Cursor, Windsurf,    |
+|  - /ai-workspace, /agent-access   |       |   custom HTTP/stdio agents)            |
++-----------------+-----------------+       +-------------------+--------------------+
+                  |                                             |
+                  | Authorization: Bearer <JWT>                 | Streamable HTTP / stdio
+                  |                                             v
+                  |                         +----------------------------------------+
+                  |                         |  FastMCP Server (mcp-server/server.py) |
+                  |                         |  - list_products                       |
+                  |                         |  - update_inventory_stock              |
+                  |                         |  - get_sales_summary                   |
+                  |                         |  - get_agent_inventory_feed            |
+                  |                         +-------------------+--------------------+
+                  |                                             |
+                  +----------------------+----------------------+  X-Agent-API-Key
+                                         |
+                                         v
++------------------------------------------------------------------------------------+
+|  FastAPI Backend & Unified RBAC Layer (backend/app/main.py)                        |
+|  - Auth & RBAC: get_current_actor + require_roles (admin, inventory_manager, analyst)|
+|  - Catalog & Stock CRUD: /api/products, /api/inventory/{sku}                       |
+|  - Excel/CSV I/O: /api/excel/upload, /api/excel/download                           |
+|  - Gemini Prompt Engine: POST /api/prompt                                          |
+|  - Agent JSON Feeds: /api/agent/catalog, /api/agent/inventory, /api/agent/sales    |
++------------------------+------------------------------------+----------------------+
+                         |                                    |
+                         | SQLAlchemy ORM                     | Structured JSON schema
+                         v                                    v
++-----------------------------------+       +----------------------------------------+
+|  Neon Serverless PostgreSQL       |       |  Google Gemini API                     |
+|  - users, agents, products,       |       |  - google-genai (gemini-4-hydrogen)    |
+|    inventory, sales               |       |  - PromptPlan -> db_crud / file_action |
++-----------------------------------+       |    / dashboard_spec / clarification    |
+                                            +----------------------------------------+
+```
+
+### Directory Tree
+
+```text
+agentic-ecommerce-admin/
+├── frontend/                              # Next.js 15 App Router Admin Console
+│   ├── src/app/
+│   │   ├── page.tsx                       # Auth redirect (/inventory or /login)
+│   │   ├── login/page.tsx                 # Login form + Evaluator Quick Login cards
+│   │   └── (admin)/
+│   │       ├── layout.tsx                 # Sidebar shell & role-badge top navbar
+│   │       ├── inventory/page.tsx         # TanStack Table, stock edits, Excel/CSV I/O
+│   │       ├── ai-workspace/page.tsx      # Prompt-to-CRUD, confirmation modal, Recharts
+│   │       └── agent-access/page.tsx      # /api/agent/* feed & RBAC 403 tester
+│   ├── src/context/auth-context.tsx       # JWT session & role persistence
+│   └── src/lib/api.ts                     # Typed fetch client & file download helper
+├── backend/                               # FastAPI API & SQLAlchemy Seeding
+│   ├── app/main.py                        # Unified RBAC, CRUD, Excel, Gemini, Agent feeds
+│   ├── seed.py                            # Models, Shopify/Nike seeder, XLSX/CSV export
+│   ├── tests/test_full_audit.py           # 7-suite pytest end-to-end & edge-case suite
+│   └── requirements.txt
+├── mcp-server/                            # FastMCP Tool Server
+│   ├── server.py                          # stdio & http/streamable-http MCP server
+│   ├── mcp.json                           # Local stdio MCP client template
+│   └── requirements.txt
+├── sample-data/                           # Generated inventory_seed.xlsx & sales_seed.csv
+├── docs/                                  # Architecture, RBAC matrix, Phase 4 setup prompt
+├── render.yaml                            # Render blueprint (Backend + Remote MCP)
+└── .github/workflows/ci-cd.yml            # GitHub Actions CI/CD (Python, Next.js, hooks)
+```
+
+---
+
+## Evaluator Quick Start & RBAC Roles
+
+Open the live Admin Dashboard at **https://frontend-zeta-five-69.vercel.app** (`/login`). The login screen provides one-click **Evaluator Quick Login** cards for all three roles (`admin@demo.com`, `manager@demo.com`, `analyst@demo.com`), so you can switch roles and inspect UI/API permissions immediately without manual typing.
+
+### RBAC Role Summary
+
+1. **Admin (`admin` — `admin@demo.com`):** Full product and stock CRUD (including `DELETE /api/products/{sku}`), Excel/CSV bulk uploads and downloads, AI Workspace execution (including confirmed destructive deletes), `/api/agent/*` JSON feeds, and the Agent RBAC tester (`/agent-access`).
+2. **Inventory Manager (`inventory_manager` — `manager@demo.com`):** Product creation (`POST /api/products`), stock updates (`PATCH /api/inventory/{sku}` and `PATCH /api/agent/inventory/{sku}`), Excel/CSV bulk uploads and downloads, and AI Workspace queries/updates/charts (`DELETE` returns `403 Forbidden`).
+3. **Analyst (`analyst` — `analyst@demo.com`):** Read-only access to catalog tables, `/api/agent/*` JSON feeds, Excel/CSV downloads, and AI Workspace read queries/dashboards/exports (all `POST`/`PATCH`/`DELETE` mutations return `403 Forbidden`).
+
+### RBAC Permission Matrix
+
+| Capability / Endpoint | `admin` | `inventory_manager` | `analyst` |
+| :--- | :---: | :---: | :---: |
+| `GET /api/products`, `GET /api/products/{sku}` | `200 OK` | `200 OK` | `200 OK` |
+| `POST /api/products` | `201 Created` | `201 Created` | `403 Forbidden` |
+| `PATCH /api/inventory/{sku}` & `PATCH /api/agent/inventory/{sku}` | `200 OK` | `200 OK` | `403 Forbidden` |
+| `DELETE /api/products/{sku}` | **`200 OK`** | `403 Forbidden` | `403 Forbidden` |
+| `POST /api/excel/upload` | `200 OK` | `200 OK` | `403 Forbidden` |
+| `GET /api/excel/download?format=xlsx\|csv` | `200 OK` | `200 OK` | `200 OK` |
+| `POST /api/prompt` (`read`, `dashboard_spec`, `file_action`) | `200 OK` | `200 OK` | `200 OK` |
+| `POST /api/prompt` (`create` / `update`) | `200 OK` | `200 OK` | `403 Forbidden` |
+| `POST /api/prompt` (`delete` + `confirm_destructive: true`) | **`200 OK`** | `403 Forbidden` | `403 Forbidden` |
+| `GET /api/agent/catalog`, `/inventory`, `/sales` | `200 OK` | `200 OK` | `200 OK` |
+
+---
+
+## Remote MCP Server Setup & Tool Reference
+
+The FastMCP server in `mcp-server/server.py` never accesses the database directly; every tool forwards requests to `BACKEND_URL` with the `X-Agent-API-Key` header (`AGENT_API_KEY` env var) so all MCP calls obey the unified RBAC layer.
+
+- **Remote HTTP Endpoint:** `https://agentic-ecommerce-mcp.onrender.com/mcp` (`MCP_TRANSPORT=http`)
+- **Authentication:** `AGENT_API_KEY` configured on the MCP server (and/or `X-Agent-API-Key` header for direct backend/agent calls; `POST /api/agent/login` also exchanges `X-Agent-API-Key` for an agent Bearer JWT).
+
+### Client Configuration (`mcpServers`)
+
+Add this snippet to your MCP client configuration (Claude Desktop, Cursor, Windsurf, or Antigravity):
+
+```json
+{
+  "mcpServers": {
+    "agentic-ecommerce-admin": {
+      "url": "https://agentic-ecommerce-mcp.onrender.com/mcp",
+      "headers": {
+        "X-Agent-API-Key": "<YOUR_AGENT_API_KEY>"
+      }
+    }
+  }
+}
+```
+
+For local `stdio` execution, use [mcp-server/mcp.json](mcp-server/mcp.json) with `./venv/bin/python mcp-server/server.py` and `MCP_TRANSPORT=stdio`.
+
+### Exposed MCP Tools (`mcp-server/server.py`)
+
+*(No separate `@mcp.resource` endpoints are registered; all agent operations are exposed via the 4 tools below.)*
+
+| Tool Name | Inputs | Backend Route | Capability |
+| :--- | :--- | :--- | :--- |
+| `list_products` | `category?: str`, `low_stock_only?: bool = False`, `search?: str` | `GET /api/products` | Lists catalog SKUs with stock quantities and `low_stock` flags. |
+| `update_inventory_stock` | `sku: str`, `quantity_on_hand?: int`, `new_stock_qty?: int`, `delta?: int`, `warehouse_location?: str`, `reorder_threshold?: int` | `PATCH /api/agent/inventory/{sku}` | Updates absolute stock, relative delta, bin, or threshold (`403` for `analyst` keys). |
+| `get_sales_summary` | `channel?: str`, `days?: int`, `limit?: int = 25` | `GET /api/agent/sales` | Returns `revenue_by_channel` aggregates and recent sales orders. |
+| `get_agent_inventory_feed` | `low_stock_only?: bool = False` | `GET /api/agent/inventory` | Returns `stock_qty`, `needs_restock`, and `recommended_reorder_qty`. |
+
+---
+
+## Local Development & Environment Variables
 
 ### 1. Environment Variables
 
-Copy `.env.example` to `.env` at the repository root and set your values (`.env` is gitignored):
+Copy `.env.example` to `.env` at the repository root (and `frontend/.env.example` to `frontend/.env.local` if overriding the frontend API URL). Never commit `.env` or `.env.local`.
 
-```bash
-cp .env.example .env
-```
+| Variable | Service(s) | Placeholder / Example Value | Description |
+| :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | `backend` | `sqlite:///./ecommerce_admin.db` (or `postgresql://...`) | SQLAlchemy database URI (`postgres://`/`postgresql://` auto-uses `psycopg2` + `pool_pre_ping`). |
+| `JWT_SECRET` | `backend` | `<YOUR_32_CHAR_RANDOM_JWT_SECRET>` | HMAC-SHA256 secret for signing human and agent JWTs. |
+| `GEMINI_API_KEY` | `backend` | `<YOUR_GOOGLE_GEMINI_API_KEY>` | Google Gemini API key used by `POST /api/prompt`. |
+| `AGENT_API_KEY` | `backend`, `mcp-server` | `<YOUR_AGENT_API_KEY>` | Agent API key sent via `X-Agent-API-Key` header. |
+| `FRONTEND_URL` | `backend` | `http://localhost:3000` | Primary frontend origin allowed by FastAPI CORS. |
+| `CORS_ORIGINS` | `backend` | `http://localhost:3000,https://<your-app>.vercel.app` | Comma-separated CORS origins (`*.vercel.app` is also allowed by regex). |
+| `MCP_TRANSPORT` | `mcp-server` | `stdio` (local) or `http` (Render) | Transport mode for `mcp-server/server.py`. |
+| `BACKEND_URL` | `mcp-server` | `http://localhost:8000` | Base URL of the FastAPI backend called by MCP tools. |
+| `NEXT_PUBLIC_API_URL` | `frontend` | `http://localhost:8000` | Backend base URL consumed by the Next.js client. |
 
-Default local `.env` configuration:
+### 2. Run Locally
 
-```env
-DATABASE_URL=sqlite:///./ecommerce_admin.db
-JWT_SECRET=dev-secret-2026
-GEMINI_API_KEY=your-gemini-api-key-here
-BACKEND_URL=http://localhost:8000
-AGENT_API_KEY=agent_live_admin_key_2026
-```
-
-> **Note:** `GEMINI_API_KEY` is required only for `POST /api/prompt`. All auth, RBAC, CRUD, Excel, and Agent JSON endpoints work immediately without a Gemini key.
-
-### 2. Backend Setup (`backend/`)
-
-*(Python 3.10+ recommended; e.g. `python3.13` so both Backend and FastMCP share one `venv`)*
+**Backend (`backend/` — Python 3.10+):**
 
 ```bash
 python3.13 -m venv venv
 source venv/bin/activate
 pip install -r backend/requirements.txt
 
-# Initialize database (3 users, 2 agents, 25 Nike SKUs, 100 sales)
-# and export sample-data/inventory_seed.xlsx + sample-data/sales_seed.csv
+# Seed 3 RBAC users, 2 agent keys, 25 products, 100 sales + sample-data exports
 python backend/seed.py
 
-# Start FastAPI backend on port 8000
+# Start FastAPI server on http://localhost:8000
 uvicorn backend.app.main:app --reload --port 8000
 ```
 
-### 3. Frontend Setup (`frontend/`)
+**MCP Server (`mcp-server/`):**
+
+```bash
+pip install -r mcp-server/requirements.txt
+
+# Run over stdio (default) or HTTP
+MCP_TRANSPORT=stdio python mcp-server/server.py
+# OR: MCP_TRANSPORT=http MCP_PORT=8001 python mcp-server/server.py
+```
+
+**Frontend (`frontend/`):**
 
 ```bash
 cd frontend
 npm install
-
-# Optional: override backend URL (defaults to http://localhost:8000)
-# echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > .env.local
-
 npm run dev
 ```
 
-Open `http://localhost:3000` (unauthenticated visitors redirect to `/login`).
+Open `http://localhost:3000` in your browser.
 
-### 4. MCP Server Setup (`mcp-server/`)
-
-Install `mcp-server/requirements.txt` into the Python 3.10+ `./venv`:
+### 3. Run Automated Audit Tests
 
 ```bash
-./venv/bin/pip install -r mcp-server/requirements.txt
-
-# stdio transport (default, for IDE / desktop MCP clients)
-MCP_TRANSPORT=stdio ./venv/bin/python mcp-server/server.py
-
-# OR streamable-http transport (runs on port 8001 by default)
-MCP_TRANSPORT=streamable-http MCP_PORT=8001 ./venv/bin/python mcp-server/server.py
+./venv/bin/python -m pip install pytest
+./venv/bin/python -m pytest backend/tests/test_full_audit.py -v
 ```
-
-Antigravity and evaluator client configurations are available in [.agents/mcp_config.json](.agents/mcp_config.json) and [mcp-server/mcp.json](mcp-server/mcp.json).
 
 ---
 
-## Demo Test Credentials
+## Further Documentation
 
-### Human Accounts (`/login` & `POST /api/auth/login`)
-
-| Role | Email | Password | Permissions |
-| :--- | :--- | :--- | :--- |
-| **Admin** | `admin@demo.com` | `Admin@123` | Full CRUD, Excel upload/download, AI workspace, **Delete SKU** |
-| **Inventory Manager** | `manager@demo.com` | `Manager@123` | Create SKU, edit stock, Excel upload/download, AI workspace (Delete blocked `403`) |
-| **Analyst (Read-Only)** | `analyst@demo.com` | `Analyst@123` | View catalog, Excel download, AI read/charts (`POST`/`PATCH`/`DELETE` blocked `403`) |
-
-### AI Agent Keys (`X-Agent-API-Key` & `POST /api/agent/login`)
-
-| Agent Name | API Key | Role | Permissions |
-| :--- | :--- | :--- | :--- |
-| `Ops-Agent-Full` | `agent_live_admin_key_2026` | `inventory_manager` | Read `/api/agent/*`, create SKUs, `PATCH /api/inventory/{sku}` (Delete blocked `403`) |
-| `Auditor-Agent-ReadOnly` | `agent_live_analyst_key_2026` | `analyst` | Read `/api/products` and `/api/agent/*` (All mutations return `403 Forbidden`) |
-
----
-
-## Sample Admin Prompts (`/ai-workspace` & `POST /api/prompt`)
-
-- *"Show all low stock Running shoes"*
-- *"Update stock of NKE-PEG41-BLK-10 to 85"*
-- *"Create a bar chart of stock quantity by category"*
-- *"Show a pie chart of sales revenue by channel"*
-- *"Export current inventory as Excel"*
-- *"Delete SKU NKE-KOBE8-WHT-10"* *(triggers confirmation modal; allowed for `admin` only)*
-
----
-
-## Sample `curl` Commands for Evaluators
-
-### 1. Human Login & List Inventory
-
-```bash
-TOKEN=$(curl -s -X POST http://localhost:8000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"admin@demo.com","password":"Admin@123"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
-
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/products | head -c 500
-```
-
-### 2. Agent Login & Agent-Ready JSON Feeds
-
-```bash
-# Exchange agent key for JWT (optional; X-Agent-API-Key also works directly)
-curl -s -X POST http://localhost:8000/api/agent/login \
-  -H "X-Agent-API-Key: agent_live_analyst_key_2026"
-
-# Read-only Agent Catalog, Inventory & Sales Feeds
-curl -s -H "X-Agent-API-Key: agent_live_analyst_key_2026" http://localhost:8000/api/agent/catalog
-curl -s -H "X-Agent-API-Key: agent_live_analyst_key_2026" "http://localhost:8000/api/agent/inventory?low_stock_only=true"
-curl -s -H "X-Agent-API-Key: agent_live_analyst_key_2026" http://localhost:8000/api/agent/sales
-```
-
-### 3. Verify Unified RBAC Enforcement (`200 OK` vs `403 Forbidden`)
-
-```bash
-# Read-only agent attempting stock mutation -> 403 Forbidden
-curl -i -X PATCH http://localhost:8000/api/inventory/NKE-PEG41-BLK-10 \
-  -H "X-Agent-API-Key: agent_live_analyst_key_2026" \
-  -H "Content-Type: application/json" \
-  -d '{"delta": 5}'
-
-# Ops agent mutating stock -> 200 OK
-curl -i -X PATCH http://localhost:8000/api/inventory/NKE-PEG41-BLK-10 \
-  -H "X-Agent-API-Key: agent_live_admin_key_2026" \
-  -H "Content-Type: application/json" \
-  -d '{"delta": 5}'
-
-# Ops agent attempting DELETE -> 403 Forbidden (admin only)
-curl -i -X DELETE http://localhost:8000/api/products/NKE-PEG41-BLK-10 \
-  -H "X-Agent-API-Key: agent_live_admin_key_2026"
-```
-
-### 4. Excel / CSV Download
-
-```bash
-curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:8000/api/excel/download?format=xlsx" \
-  -o inventory_export.xlsx
-```
+- [System Architecture & Data Flows](docs/architecture.md)
+- [Authentication & Unified RBAC Specification](docs/auth-rbac.md)
+- [Phase 4 Automated Brand Setup Workflow](docs/setup-prompt.md)
