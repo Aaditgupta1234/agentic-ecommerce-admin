@@ -39,6 +39,43 @@ def _agent_headers() -> Dict[str, str]:
     return {"X-Agent-API-Key": AGENT_API_KEY}
 
 
+async def _call_backend(
+    method: str,
+    path: str,
+    params: Optional[Dict[str, Any]] = None,
+    json_body: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Execute a backend API request and return structured errors on HTTP failures."""
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.request(
+                method=method,
+                url=f"{BACKEND_URL}{path}",
+                headers=_agent_headers(),
+                params=params,
+                json=json_body,
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        detail: Any
+        try:
+            detail = exc.response.json().get("detail", exc.response.text)
+        except Exception:
+            detail = exc.response.text
+        return {
+            "error": True,
+            "status_code": exc.response.status_code,
+            "detail": detail,
+        }
+    except httpx.RequestError as exc:
+        return {
+            "error": True,
+            "status_code": 503,
+            "detail": f"Backend request failed: {exc}",
+        }
+
+
 @mcp.tool()
 async def list_products(
     category: Optional[str] = None,
@@ -53,29 +90,23 @@ async def list_products(
         params["low_stock"] = "true"
     if search:
         params["search"] = search
-
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.get(
-            f"{BACKEND_URL}/api/products",
-            headers=_agent_headers(),
-            params=params,
-        )
-        response.raise_for_status()
-        return response.json()
+    return await _call_backend("GET", "/api/products", params=params)
 
 
 @mcp.tool()
 async def update_inventory_stock(
     sku: str,
     quantity_on_hand: Optional[int] = None,
+    new_stock_qty: Optional[int] = None,
     delta: Optional[int] = None,
     warehouse_location: Optional[str] = None,
     reorder_threshold: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Update inventory stock level (absolute or delta) for a SKU via the backend API."""
     payload: Dict[str, Any] = {}
-    if quantity_on_hand is not None:
-        payload["quantity_on_hand"] = quantity_on_hand
+    target_qty = new_stock_qty if new_stock_qty is not None else quantity_on_hand
+    if target_qty is not None:
+        payload["quantity_on_hand"] = target_qty
     if delta is not None:
         payload["delta"] = delta
     if warehouse_location is not None:
@@ -83,14 +114,11 @@ async def update_inventory_stock(
     if reorder_threshold is not None:
         payload["reorder_threshold"] = reorder_threshold
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.patch(
-            f"{BACKEND_URL}/api/inventory/{sku.strip().upper()}",
-            headers=_agent_headers(),
-            json=payload,
-        )
-        response.raise_for_status()
-        return response.json()
+    return await _call_backend(
+        "PATCH",
+        f"/api/agent/inventory/{sku.strip().upper()}",
+        json_body=payload,
+    )
 
 
 @mcp.tool()
@@ -105,28 +133,17 @@ async def get_sales_summary(
         params["channel"] = channel
     if days is not None:
         params["days"] = days
-
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.get(
-            f"{BACKEND_URL}/api/agent/sales",
-            headers=_agent_headers(),
-            params=params,
-        )
-        response.raise_for_status()
-        return response.json()
+    return await _call_backend("GET", "/api/agent/sales", params=params)
 
 
 @mcp.tool()
 async def get_agent_inventory_feed(low_stock_only: bool = False) -> Dict[str, Any]:
     """Fetch the agent-ready inventory feed including low-stock reorder recommendations."""
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.get(
-            f"{BACKEND_URL}/api/agent/inventory",
-            headers=_agent_headers(),
-            params={"low_stock_only": str(low_stock_only).lower()},
-        )
-        response.raise_for_status()
-        return response.json()
+    return await _call_backend(
+        "GET",
+        "/api/agent/inventory",
+        params={"low_stock_only": str(low_stock_only).lower()},
+    )
 
 
 if __name__ == "__main__":

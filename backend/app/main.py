@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -110,20 +110,34 @@ class ProductCreateRequest(BaseModel):
     cost_price: float = Field(default=0.0, ge=0)
     reorder_threshold: int = Field(default=15, ge=0)
     quantity_on_hand: int = Field(default=0, ge=0)
+    stock_qty: Optional[int] = Field(default=None, ge=0)
     reserved_quantity: int = Field(default=0, ge=0)
     warehouse_location: str = Field(default="WH-PDX-A1", max_length=128)
+
+    @model_validator(mode="after")
+    def _normalize_stock_alias(self) -> "ProductCreateRequest":
+        if self.stock_qty is not None:
+            self.quantity_on_hand = self.stock_qty
+        return self
 
 
 class InventoryPatchRequest(BaseModel):
     quantity_on_hand: Optional[int] = Field(default=None, ge=0)
+    stock_qty: Optional[int] = Field(default=None, ge=0)
     delta: Optional[int] = None
     reserved_quantity: Optional[int] = Field(default=None, ge=0)
     warehouse_location: Optional[str] = Field(default=None, max_length=128)
     reorder_threshold: Optional[int] = Field(default=None, ge=0)
 
+    @model_validator(mode="after")
+    def _normalize_stock_alias(self) -> "InventoryPatchRequest":
+        if self.stock_qty is not None and self.quantity_on_hand is None:
+            self.quantity_on_hand = self.stock_qty
+        return self
+
 
 class PromptPlan(BaseModel):
-    action_type: Literal["db_crud", "file_action", "dashboard_spec"]
+    action_type: Literal["db_crud", "file_action", "dashboard_spec", "clarification"]
     summary: str = Field(..., description="Short human-readable summary of the planned action.")
     crud_operation: Optional[Literal["create", "read", "update", "delete"]] = Field(
         default=None, description="CRUD operation when action_type is db_crud."
@@ -296,7 +310,7 @@ def _serialize_product(product: Product, inv: Optional[Inventory]) -> Dict[str, 
         "reserved_quantity": reserved,
         "available_quantity": available,
         "warehouse_location": inv.warehouse_location if inv else "UNASSIGNED",
-        "low_stock": qty < product.reorder_threshold,
+        "low_stock": qty <= product.reorder_threshold,
         "last_restocked_at": (
             inv.last_restocked_at.isoformat() if inv and inv.last_restocked_at else None
         ),
@@ -414,6 +428,32 @@ def list_products(
         "actor": actor.model_dump(),
         "count": len(items),
         "items": items,
+    }
+
+
+@app.get("/api/products/{sku}", tags=["inventory"])
+def get_product_by_sku(
+    sku: str,
+    actor: Actor = Depends(require_roles(*ALL_ROLES)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Fetch a single product and its inventory record by SKU."""
+    normalized_sku = sku.strip().upper()
+    row = (
+        db.query(Product, Inventory)
+        .outerjoin(Inventory, Product.id == Inventory.product_id)
+        .filter(Product.sku == normalized_sku)
+        .first()
+    )
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"SKU '{normalized_sku}' not found",
+        )
+    product, inv = row
+    return {
+        "actor": actor.model_dump(),
+        "item": _serialize_product(product, inv),
     }
 
 
@@ -596,36 +636,68 @@ async def upload_excel_or_csv(
     updated_count = 0
     now = datetime.utcnow()
 
-    for _, row in df.iterrows():
+    for row_idx, row in df.iterrows():
         if pd.isna(row["sku"]):
             continue
         sku = str(row["sku"]).strip().upper()
         if not sku:
             continue
 
+        excel_row_num = int(row_idx) + 2 if isinstance(row_idx, (int, float)) else 2
+        if pd.isna(row["name"]) or pd.isna(row["category"]):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Row {excel_row_num}: 'name' and 'category' must not be empty.",
+            )
         name = str(row["name"]).strip()
         category = str(row["category"]).strip()
-        unit_price = float(row["unit_price"])
-        cost_price = (
-            float(row["cost_price"])
-            if "cost_price" in df.columns and not pd.isna(row["cost_price"])
-            else round(unit_price * 0.45, 2)
-        )
-        reorder_threshold = (
-            int(row["reorder_threshold"])
-            if "reorder_threshold" in df.columns and not pd.isna(row["reorder_threshold"])
-            else 15
-        )
-        qty = (
-            int(row["quantity_on_hand"])
-            if "quantity_on_hand" in df.columns and not pd.isna(row["quantity_on_hand"])
-            else 0
-        )
-        reserved = (
-            int(row["reserved_quantity"])
-            if "reserved_quantity" in df.columns and not pd.isna(row["reserved_quantity"])
-            else 0
-        )
+        if not name or not category:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Row {excel_row_num}: 'name' and 'category' must not be blank.",
+            )
+
+        raw_qty = None
+        if "quantity_on_hand" in df.columns and not pd.isna(row["quantity_on_hand"]):
+            raw_qty = row["quantity_on_hand"]
+        elif "stock_qty" in df.columns and not pd.isna(row["stock_qty"]):
+            raw_qty = row["stock_qty"]
+
+        try:
+            unit_price = float(row["unit_price"])
+            cost_price = (
+                float(row["cost_price"])
+                if "cost_price" in df.columns and not pd.isna(row["cost_price"])
+                else round(unit_price * 0.45, 2)
+            )
+            reorder_threshold = (
+                int(float(row["reorder_threshold"]))
+                if "reorder_threshold" in df.columns and not pd.isna(row["reorder_threshold"])
+                else 15
+            )
+            qty = int(float(raw_qty)) if raw_qty is not None else 0
+            reserved = (
+                int(float(row["reserved_quantity"]))
+                if "reserved_quantity" in df.columns and not pd.isna(row["reserved_quantity"])
+                else 0
+            )
+        except (ValueError, TypeError) as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid numeric value at row {excel_row_num} (SKU '{sku}'): {exc}",
+            ) from exc
+
+        if unit_price <= 0 or cost_price < 0 or reorder_threshold < 0 or qty < 0 or reserved < 0:
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Row {excel_row_num} (SKU '{sku}'): unit_price must be > 0 and "
+                    "cost_price, reorder_threshold, quantity_on_hand, reserved_quantity must be >= 0."
+                ),
+            )
+
         warehouse = (
             str(row["warehouse_location"]).strip()
             if "warehouse_location" in df.columns
@@ -841,6 +913,7 @@ def _build_dashboard_spec(plan: PromptPlan, db: Session) -> Dict[str, Any]:
         "explanation": plan.summary,
         "metric": metric,
         "x_key": x_key,
+        "y_key": y_keys[0] if y_keys else "value",
         "y_keys": y_keys,
         "labels": [d["label"] for d in data],
         "data": data,
@@ -858,6 +931,15 @@ def _execute_plan(
     confirm: bool,
 ) -> Dict[str, Any]:
     """Enforce RBAC and execute a structured PromptPlan."""
+    if plan.action_type == "clarification":
+        return {
+            "status": "clarification",
+            "action_type": "clarification",
+            "summary": plan.summary,
+            "actor": actor.model_dump(),
+            "items": [],
+        }
+
     if plan.action_type == "file_action":
         fmt = plan.file_format or "xlsx"
         items = _query_products(db)
@@ -1148,11 +1230,13 @@ def agent_inventory_feed(
                 "name": item["name"],
                 "category": item["category"],
                 "quantity_on_hand": item["quantity_on_hand"],
+                "stock_qty": item["quantity_on_hand"],
                 "reserved_quantity": item["reserved_quantity"],
                 "available_quantity": item["available_quantity"],
                 "reorder_threshold": item["reorder_threshold"],
                 "warehouse_location": item["warehouse_location"],
                 "low_stock": item["low_stock"],
+                "needs_restock": item["low_stock"],
                 "recommended_reorder_qty": (deficit + item["reorder_threshold"])
                 if item["low_stock"]
                 else 0,
@@ -1210,6 +1294,7 @@ def agent_sales_feed(
         bucket["units_sold"] += s.quantity_sold
         bucket["revenue"] = round(bucket["revenue"] + s.total_revenue, 2)
 
+    channels_list = list(by_channel.values())
     return {
         "feed": "agent_sales",
         "generated_at": datetime.utcnow().isoformat(),
@@ -1218,8 +1303,10 @@ def agent_sales_feed(
             "total_orders": len(sales),
             "total_units_sold": total_units,
             "total_revenue": total_revenue,
-            "by_channel": list(by_channel.values()),
+            "by_channel": channels_list,
+            "revenue_by_channel": channels_list,
         },
+        "revenue_by_channel": channels_list,
         "recent_sales": [
             {
                 "order_id": s.order_id,
