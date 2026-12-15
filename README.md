@@ -29,10 +29,9 @@ An internal-only **Agentic E-Commerce Admin & Inventory Management System** buil
 
 | Service | Platform | Live URL |
 | :--- | :--- | :--- |
-| **Admin Frontend** | Vercel | `https://your-admin-frontend.vercel.app` |
-| **FastAPI Backend** | Render | `https://your-admin-backend.onrender.com` |
-| **OpenAPI / Swagger Docs** | Render | `https://your-admin-backend.onrender.com/docs` |
-| **FastMCP Server** | Render / Worker | `https://your-mcp-server.onrender.com/mcp` |
+| **Admin Web App** | Vercel | `https://your-admin-web-app.vercel.app` |
+| **Agentic JSON Base URL** | Render | `https://your-agentic-backend.onrender.com` |
+| **Remote MCP Server URL** | Render / Worker | `https://your-remote-mcp-server.onrender.com/mcp` |
 
 ---
 
@@ -60,8 +59,10 @@ AGENT_API_KEY=agent_live_admin_key_2026
 
 ### 2. Backend Setup (`backend/`)
 
+*(Python 3.10+ recommended; e.g. `python3.13` so both Backend and FastMCP share one `venv`)*
+
 ```bash
-python3 -m venv venv
+python3.13 -m venv venv
 source venv/bin/activate
 pip install -r backend/requirements.txt
 
@@ -89,19 +90,19 @@ Open `http://localhost:3000` (unauthenticated visitors redirect to `/login`).
 
 ### 4. MCP Server Setup (`mcp-server/`)
 
-Run in a Python environment with `mcp-server/requirements.txt` installed:
+Install `mcp-server/requirements.txt` into the Python 3.10+ `./venv`:
 
 ```bash
-pip install -r mcp-server/requirements.txt
+./venv/bin/pip install -r mcp-server/requirements.txt
 
 # stdio transport (default, for IDE / desktop MCP clients)
-MCP_TRANSPORT=stdio python mcp-server/server.py
+MCP_TRANSPORT=stdio ./venv/bin/python mcp-server/server.py
 
 # OR streamable-http transport (runs on port 8001 by default)
-MCP_TRANSPORT=streamable-http MCP_PORT=8001 python mcp-server/server.py
+MCP_TRANSPORT=streamable-http MCP_PORT=8001 ./venv/bin/python mcp-server/server.py
 ```
 
-Client configuration template is available in [mcp-server/mcp.json](mcp-server/mcp.json).
+Antigravity and evaluator client configurations are available in [.agents/mcp_config.json](.agents/mcp_config.json) and [mcp-server/mcp.json](mcp-server/mcp.json).
 
 ---
 

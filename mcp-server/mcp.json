@@ -1,11 +1,11 @@
 {
   "mcpServers": {
     "agentic-ecommerce-admin": {
-      "command": "python",
+      "command": "./venv/bin/python",
       "args": ["mcp-server/server.py"],
       "env": {
         "BACKEND_URL": "http://localhost:8000",
-        "AGENT_API_KEY": "your-agent-api-key-here",
+        "AGENT_API_KEY": "agent_live_admin_key_2026",
         "MCP_TRANSPORT": "stdio"
       }
     }
