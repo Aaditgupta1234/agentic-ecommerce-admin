@@ -48,10 +48,12 @@ load_env_file()
 
 
 def resolve_database_url() -> str:
-    """Resolve DATABASE_URL for SQLite (repo-root anchored) or PostgreSQL."""
+    """Resolve DATABASE_URL for SQLite (repo-root anchored) or PostgreSQL (psycopg2)."""
     raw_url = os.getenv("DATABASE_URL", "sqlite:///./ecommerce_admin.db").strip()
     if raw_url.startswith("postgres://"):
-        return "postgresql://" + raw_url[len("postgres://") :]
+        return "postgresql+psycopg2://" + raw_url[len("postgres://") :]
+    if raw_url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + raw_url[len("postgresql://") :]
     if raw_url.startswith("sqlite:///./"):
         rel_path = raw_url[len("sqlite:///./") :]
         abs_path = (REPO_ROOT / rel_path).resolve()
@@ -60,8 +62,14 @@ def resolve_database_url() -> str:
 
 
 DATABASE_URL = resolve_database_url()
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args, future=True)
+is_sqlite = DATABASE_URL.startswith("sqlite")
+connect_args = {"check_same_thread": False} if is_sqlite else {}
+engine = create_engine(
+    DATABASE_URL,
+    connect_args=connect_args,
+    pool_pre_ping=not is_sqlite,
+    future=True,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
 Base = declarative_base()
 
